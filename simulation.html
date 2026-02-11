@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gauss-Jordan Interactive Lab</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .matrix-cell { transition: all 0.2s ease; position: relative; }
+        .pivot-active { background-color: #fef3c7; border: 2px solid #f59e0b; font-weight: bold; transform: scale(1.05); z-index: 10; }
+        .source-row { background-color: #dbeafe; border: 1px solid #3b82f6; } /* Blue */
+        .target-cell { background-color: #dcfce7; border: 2px solid #22c55e; font-weight: bold; } /* Green */
+        .identity-part { border-left: 3px double #94a3b8; }
+        
+        .math-variable {
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-weight: bold;
+        }
+        .color-target { background-color: #dcfce7; color: #166534; }
+        .color-source { background-color: #dbeafe; color: #1e40af; }
+        .color-factor { background-color: #fef3c7; color: #92400e; }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen p-4 md:p-8 text-slate-800">
+
+<div class="max-w-6xl mx-auto">
+    <header class="mb-8 flex justify-between items-end">
+        <div>
+            <h1 class="text-3xl font-black text-slate-900 tracking-tight">GAUSS-JORDAN <span class="text-blue-600">LAB</span></h1>
+            <p class="text-slate-500 font-medium">Live Matrix Inversion & Step-by-Step Arithmetic</p>
+        </div>
+        <div class="flex gap-3 bg-white p-2 rounded-lg shadow-sm border">
+            <input type="number" id="matrixSize" value="3" min="2" max="4" class="w-12 text-center font-bold outline-none">
+            <button onclick="initMatrix()" class="bg-slate-900 text-white px-4 py-1 rounded-md text-sm font-bold hover:bg-blue-600 transition">RESET</button>
+        </div>
+    </header>
+
+    <div id="calcHUD" class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-4 mb-6 min-h-[80px] flex items-center justify-center transition-all">
+        <div id="hudContent" class="text-xl font-mono text-slate-400 italic">
+            Press "Solve" to begin calculation trace...
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div class="lg:col-span-3 bg-white p-8 rounded-2xl shadow-xl border border-slate-200">
+            <div id="matrixContainer" class="flex flex-col items-center justify-center min-h-[300px]"></div>
+            
+            <div class="mt-8 flex justify-center items-center gap-6 border-t pt-6">
+                <button onclick="prevStep()" class="p-3 rounded-full hover:bg-slate-100">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+                </button>
+                <button id="playBtn" onclick="togglePlay()" class="bg-blue-600 text-white px-8 py-3 rounded-full font-black shadow-lg shadow-blue-200 hover:scale-105 transition">PLAY ANIMATION</button>
+                <button onclick="nextStep()" class="p-3 rounded-full hover:bg-slate-100">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                </button>
+            </div>
+        </div>
+
+        <div class="space-y-4">
+            <div class="bg-slate-900 text-white p-6 rounded-2xl shadow-lg">
+                <h3 class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">Operation Log</h3>
+                <p id="explanation" class="text-sm leading-relaxed text-slate-200 min-h-[60px]">Ready to solve.</p>
+                <div id="stepCounter" class="mt-4 text-[10px] font-mono text-blue-400">STEP 0/0</div>
+            </div>
+            <button onclick="solve()" class="w-full bg-emerald-500 text-white p-4 rounded-2xl font-black shadow-lg shadow-emerald-100 hover:bg-emerald-400 transition">
+                SOLVE & TRACE
+            </button>
+            <div class="text-[10px] text-slate-400 px-2 italic">
+                * Blue cells are "Source" rows, Green cells are "Target" rows being updated.
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let size = 3;
+    let steps = [];
+    let currentStepIdx = 0;
+    let isPlaying = false;
+    let playInterval;
+
+    function initMatrix() {
+        size = parseInt(document.getElementById('matrixSize').value);
+        const container = document.getElementById('matrixContainer');
+        let html = `<div class="grid gap-3" style="grid-template-columns: repeat(${size * 2}, minmax(80px, 1fr))">`;
+        
+        for (let i = 0; i < size; i++) {
+            for (let j = 0; j < size * 2; j++) {
+                const isIdentity = j >= size;
+                const val = isIdentity ? (i === (j - size) ? 1 : 0) : Math.floor(Math.random() * 5) + 1;
+                const disabled = isIdentity ? 'disabled' : '';
+                const borderClass = j === size ? 'identity-part' : '';
+
+                html += `<input type="number" id="cell-${i}-${j}" value="${val}" ${disabled}
+                          class="matrix-cell w-full p-4 border-2 text-center rounded-xl text-lg font-bold ${borderClass} focus:ring-4 focus:ring-blue-200 outline-none transition-all">`;
+            }
+        }
+        html += `</div>`;
+        container.innerHTML = html;
+        steps = [];
+        currentStepIdx = 0;
+        document.getElementById('hudContent').innerHTML = "Enter matrix values and click Solve";
+    }
+
+    function solve() {
+        let mat = [];
+        for (let i = 0; i < size; i++) {
+            let row = [];
+            for (let j = 0; j < size * 2; j++) row.push(parseFloat(document.getElementById(`cell-${i}-${j}`).value));
+            mat.push(row);
+        }
+
+        steps = [];
+        const copy = (m) => m.map(row => [...row]);
+
+        steps.push({ mat: copy(mat), msg: "Start: Augmented Matrix [A | I]", type: "init" });
+
+        for (let i = 0; i < size; i++) {
+            let pivotVal = mat[i][i];
+            
+            // Normalize
+            if (Math.abs(pivotVal - 1) > 0.0001) {
+                let oldVal = pivotVal;
+                for (let j = 0; j < size * 2; j++) mat[i][j] /= pivotVal;
+                steps.push({ 
+                    mat: copy(mat), 
+                    msg: `R${i+1} = R${i+1} / ${oldVal.toFixed(2)}`,
+                    type: "norm", pivot: [i, i], factor: oldVal
+                });
+            }
+
+            // Eliminate
+            for (let r = 0; r < size; r++) {
+                if (r !== i) {
+                    let factor = mat[r][i];
+                    if (Math.abs(factor) > 0.0001) {
+                        for (let c = 0; c < size * 2; c++) {
+                            let oldTarget = mat[r][c];
+                            let sourceVal = mat[i][c];
+                            mat[r][c] -= factor * sourceVal;
+                            
+                            // We record a sub-step for the column-wise calculation visualization
+                            steps.push({ 
+                                mat: copy(mat), 
+                                msg: `Eliminating R${r+1} using R${i+1}`,
+                                type: "elim", 
+                                pivot: [i, i],
+                                sourceCell: [i, c],
+                                targetCell: [r, c],
+                                factor: factor,
+                                calc: { target: oldTarget, factor: factor, source: sourceVal, result: mat[r][c] }
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        steps.push({ mat: copy(mat), msg: "Done! Identity on left, Inverse on right.", type: "end" });
+        currentStepIdx = 0;
+        renderStep();
+    }
+
+    function renderStep() {
+        const step = steps[currentStepIdx];
+        const container = document.getElementById('matrixContainer');
+        const hud = document.getElementById('hudContent');
+        
+        let html = `<div class="grid gap-3" style="grid-template-columns: repeat(${size * 2}, minmax(80px, 1fr))">`;
+        step.mat.forEach((row, i) => {
+            row.forEach((val, j) => {
+                let statusClass = "";
+                if (step.type === "norm" && i === step.pivot[0]) statusClass = "source-row";
+                if (step.type === "elim") {
+                    if (i === step.pivot[0]) statusClass = "source-row";
+                    if (i === step.targetCell[0] && j === step.targetCell[1]) statusClass = "target-cell";
+                }
+                
+                const borderClass = j === size ? 'identity-part' : '';
+                html += `<div class="matrix-cell p-4 border-2 text-center rounded-xl font-mono text-lg ${statusClass} ${borderClass}">
+                            ${Math.abs(val) < 0.0001 ? "0" : val.toFixed(2)}
+                         </div>`;
+            });
+        });
+        html += `</div>`;
+        container.innerHTML = html;
+
+        // Update Calculation HUD
+        if (step.type === "elim") {
+            hud.innerHTML = `
+                <span class="math-variable color-target">${step.calc.target.toFixed(2)}</span>
+                <span class="mx-2">-</span>
+                <span class="math-variable color-factor">${step.calc.factor.toFixed(2)}</span>
+                <span class="mx-2">×</span>
+                <span class="math-variable color-source">${step.calc.source.toFixed(2)}</span>
+                <span class="mx-4">=</span>
+                <span class="font-black text-slate-800">${step.calc.result.toFixed(2)}</span>
+            `;
+        } else if (step.type === "norm") {
+            hud.innerHTML = `<span class="text-blue-600 font-bold underline">Row Normalization:</span> Dividing Row ${step.pivot[0]+1} by ${step.factor.toFixed(2)}`;
+        } else {
+            hud.innerHTML = `<span class="text-slate-400 italic">${step.msg}</span>`;
+        }
+
+        document.getElementById('explanation').innerText = step.msg;
+        document.getElementById('stepCounter').innerText = `STEP ${currentStepIdx + 1} / ${steps.length}`;
+    }
+
+    function nextStep() { if (currentStepIdx < steps.length - 1) { currentStepIdx++; renderStep(); } else { pause(); } }
+    function prevStep() { if (currentStepIdx > 0) { currentStepIdx--; renderStep(); } }
+    function togglePlay() { isPlaying ? pause() : play(); }
+    function play() { if (steps.length === 0) solve(); isPlaying = true; document.getElementById('playBtn').innerText = "PAUSE"; playInterval = setInterval(nextStep, 600); }
+    function pause() { isPlaying = false; document.getElementById('playBtn').innerText = "PLAY ANIMATION"; clearInterval(playInterval); }
+
+    initMatrix();
+</script>
+</body>
+</html>
